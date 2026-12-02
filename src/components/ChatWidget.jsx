@@ -118,7 +118,7 @@ export function ChatWidget() {
 
   const {
     messages, isTyping, agentTyping, needsPrechat, ready, online, schedule, bubbleText,
-    error, sessionId, autoOpen, starting, serverDown,
+    error, sessionId, autoOpen, starting, serverDown, signedIn,
     startChat, sendMessage, notifyTyping, resetSession, trackOrder
   } = useChat()
 
@@ -208,7 +208,7 @@ export function ChatWidget() {
               )}
             </div>
             <div className="header-btns">
-              {sessionId && (
+              {sessionId && !signedIn && (
                 <button className="icon-btn" onClick={resetSession} title="New chat" aria-label="New chat"><ResetIcon /></button>
               )}
               <button className="icon-btn" onClick={() => setOpen(false)} title="Close" aria-label="Close"><CloseIcon /></button>
