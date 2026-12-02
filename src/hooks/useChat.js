@@ -4,7 +4,8 @@ import { readResumeToken } from '../prechat.js'
 import { fromServer, appendMissing, reconcileSent, shouldClearSession, SESSION_GONE } from '../messages.js'
 
 const API_URL          = import.meta.env.VITE_API_URL
-const STORAGE_KEY      = 'mediko_session_id'
+const STORAGE_KEY      = 'mediko_session_id'   // guests only
+const TICKET_PATH      = '/apps/mediko/chat-ticket'   // Shopify app proxy → Gateway /proxy/chat-ticket
 const RESUME_PARAM     = 'mdk_chat'
 const TYPING_THROTTLE  = 3000
 const CONFIG_REFRESH   = 5 * 60 * 1000
@@ -27,6 +28,29 @@ function timedFetch(url, opts = {}, ms = FETCH_TIMEOUT) {
   return fetch(url, { ...opts, signal: ctrl.signal }).finally(() => clearTimeout(t))
 }
 
+// Logged-in store customer: Gateway (via Shopify's signed app proxy) gives a
+// short ticket, and the chat service returns the customer's one conversation
+// for it, the same one as in the Mediko app. null when logged out, not on the
+// store, or anything fails (the pre-chat form is used then).
+async function customerSession() {
+  try {
+    const t = await timedFetch(TICKET_PATH, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    if (!t.ok) return null
+    const { loggedIn, ticket } = await t.json()
+    if (!loggedIn || typeof ticket !== 'string') return null
+    const res = await timedFetch(`${API_URL}/api/chat/customer-session`, {
+      ...FETCH_OPTS, method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ticket}` },
+      body: JSON.stringify({ source: 'website' })
+    })
+    if (!res.ok) return null
+    const { sessionId } = await res.json()
+    return typeof sessionId === 'string' ? sessionId : null
+  } catch {
+    return null
+  }
+}
+
 async function readError(res, fallback) {
   try { const body = await res.json(); return body?.error || fallback } catch { return fallback }
 }
@@ -45,6 +69,7 @@ export function useChat() {
   const [autoOpen,     setAutoOpen]     = useState(false)
   const [starting,     setStarting]     = useState(false)
   const [serverDown,   setServerDown]   = useState(false)   // config check failed; retrying
+  const [signedIn,     setSignedIn]     = useState(false)   // logged-in customer: their one chat, no form, no "new chat"
   const [bubbleText,   setBubbleText]   = useState(GREETING) // popup next to the chat button (Gateway › Templates › Chat)
   const greetingRef = useRef(GREETING)                      // first message of a new chat
 
@@ -118,7 +143,7 @@ export function useChat() {
     }
   }
 
-  // ── Session bootstrap: resume link → localStorage → pre-chat form ──
+  // ── Session bootstrap: resume link → logged-in customer → localStorage → pre-chat form ──
 
   async function init() {
     let sid = null
@@ -140,6 +165,11 @@ export function useChat() {
         // re-checking it, and fall back to the stored session.
         else if (res.status === 410) removeResumeParam()
       } catch {}
+    }
+
+    if (!sid) {
+      sid = await customerSession()
+      if (sid) setSignedIn(true)
     }
 
     if (!sid) {
@@ -495,7 +525,7 @@ export function useChat() {
 
   return {
     messages, isTyping, agentTyping, needsPrechat, ready, online, nextOpenAt, schedule, bubbleText,
-    error, sessionId, autoOpen, starting, serverDown,
+    error, sessionId, autoOpen, starting, serverDown, signedIn,
     startChat, sendMessage, notifyTyping, resetSession, trackOrder
   }
 }
